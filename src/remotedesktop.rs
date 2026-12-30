@@ -481,14 +481,14 @@ impl RemoteDesktopBackend {
             ));
             cast_thread = Some(cast_thread_target);
         }
-        let remote_control =
-            RemoteControl::init(x as u32, y as u32, space_width as u32, space_height as u32);
-        self.region = EisRegion {
-            x: x as u32,
-            y: y as u32,
-            width: space_width as u32,
-            height: space_height as u32,
-        };
+        self.region = pointer_region(screen_share_enabled, x, y, space_width, space_height);
+        tracing::debug!(?self.region, screen_share_enabled, "Remote desktop pointer region");
+        let remote_control = RemoteControl::init(
+            self.region.x,
+            self.region.y,
+            self.region.width,
+            self.region.height,
+        );
         let restore_data = current_session.persist_mode.is_persist().then(|| {
             RestoreData::new(LuminousData {
                 display: output_name,
@@ -775,5 +775,43 @@ pub fn get_monitor_info_from_socket(
             output_name: screen_info.name.to_owned(),
             wl_output: screen_info.wl_output,
         })
+    }
+}
+
+fn pointer_region(
+    screen_share_enabled: bool,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+) -> EisRegion {
+    // Input-only sessions use desktop coordinates. Only a captured stream
+    // needs the selected output offset to translate stream-local positions.
+    let (x, y) = if screen_share_enabled { (x, y) } else { (0, 0) };
+    EisRegion {
+        x: x as u32,
+        y: y as u32,
+        width: width as u32,
+        height: height as u32,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pointer_region;
+
+    #[test]
+    fn input_only_uses_the_entire_logical_desktop() {
+        for (x, y) in [(0, 416), (1536, 0), (0, 0)] {
+            let region = pointer_region(false, x, y, 3584, 1280);
+            assert_eq!((region.x, region.y), (0, 0));
+            assert_eq!((region.width, region.height), (3584, 1280));
+        }
+    }
+
+    #[test]
+    fn screen_sharing_preserves_the_selected_output_offset() {
+        let region = pointer_region(true, 0, 416, 3584, 1280);
+        assert_eq!((region.x, region.y), (0, 416));
     }
 }
