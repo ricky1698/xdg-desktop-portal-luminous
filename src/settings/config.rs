@@ -26,6 +26,7 @@ pub struct SettingsConfig {
     pub reduced_motion: String,
     pub screenshot_permission_check: bool,
     pub remote_permission_check: bool,
+    pub trust_synergy_service: bool,
     pub background_permission_default: String,
     pub usb_permission_check: bool,
 }
@@ -40,6 +41,7 @@ struct SettingsConfigRead {
     // when it is set as false, will stop popping dialog if possible
     // This means only one screen
     pub remote_permission_check: Option<bool>,
+    pub trust_synergy_service: Option<bool>,
     pub background_permission_default: Option<String>,
     pub usb_permission_check: Option<bool>,
 }
@@ -57,6 +59,7 @@ impl From<SettingsConfigRead> for SettingsConfig {
                 .unwrap_or(DEFAULT_REDUCED_MOTION.to_string()),
             screenshot_permission_check: value.screenshot_permission_check.unwrap_or(true),
             remote_permission_check: value.remote_permission_check.unwrap_or(true),
+            trust_synergy_service: value.trust_synergy_service.unwrap_or(false),
             background_permission_default: match value
                 .background_permission_default
                 .unwrap_or(DEFAULT_BACKGROUND_PERMISSION.to_string())
@@ -122,6 +125,7 @@ impl Default for SettingsConfig {
             reduced_motion: DEFAULT_REDUCED_MOTION.to_string(),
             screenshot_permission_check: true,
             remote_permission_check: true,
+            trust_synergy_service: false,
             background_permission_default: DEFAULT_BACKGROUND_PERMISSION.to_string(),
             usb_permission_check: true,
         }
@@ -169,5 +173,21 @@ impl SettingsConfig {
             return Self::default();
         };
         file_config.into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn synergy_trust_requires_explicit_opt_in() {
+        assert!(!SettingsConfig::default().trust_synergy_service);
+        for (source, expected) in [("", false), ("trust_synergy_service = true", true)] {
+            let settings =
+                SettingsConfig::from(toml::from_str::<SettingsConfigRead>(source).unwrap());
+            assert_eq!(settings.trust_synergy_service, expected);
+            assert!(settings.remote_permission_check);
+        }
     }
 }

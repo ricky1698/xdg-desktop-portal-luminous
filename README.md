@@ -32,9 +32,28 @@ accent_color = "#880022"
 contrast = "higher" # enable higher contrast
 reduced_motion = "reduced" # enable reduced motion
 screenshot_permission_check = false # disable the permission check dialog
-remote_permission_check = true # if set as false, will always try to skip the dialog, if there is only one screen
+remote_permission_check = true # ask before creating a RemoteDesktop session
+trust_synergy_service = false # opt in to the Synergy 3 exception below
 usb_permission_check = true # if set as false, will always try to skip the dialog
 ```
+
+### Synergy 3 on Linux
+
+To skip the RemoteDesktop prompt for the native Synergy 3 client, keep
+`remote_permission_check = true` and set `trust_synergy_service = true` in
+`~/.config/xdg-desktop-portal-luminous/config.toml`. Restart Luminous and
+reconnect Synergy. The exception applies to every session requested by
+that service, regardless of which remote computer Synergy connects to.
+
+For requests with an empty app ID, Luminous verifies the desktop portal
+sender (`/usr/lib/xdg-desktop-portal`) and the original D-Bus client
+(`/opt/Synergy/synergy-core` in the user's `synergy-3.service` cgroup).
+Both must run as the same user as Luminous, with root-owned executables
+and installation paths. Verification requires Linux procfs, cgroup v2
+and a session bus providing ProcessFD. If any check fails, the normal
+prompt appears. This does not grant other anonymous apps permission or
+change the monitor picker. Set the option back to false and restart
+Luminous to revoke the exception for future sessions.
 
 ## How to set priority of portal backend:
 

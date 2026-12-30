@@ -1,6 +1,7 @@
 mod dispatch;
 mod remote_thread;
 mod state;
+mod synergy;
 
 use libwayshot::WayshotConnection;
 use libwaysip::{SelectionType, WaySip};
@@ -282,6 +283,7 @@ impl RemoteDesktopBackend {
         (DeviceType::Keyboard | DeviceType::Pointer | DeviceType::TouchScreen).bits()
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn create_session(
         &mut self,
         request_handle: ObjectPath<'_>,
@@ -289,15 +291,35 @@ impl RemoteDesktopBackend {
         app_id: String,
         _options: HashMap<String, Variant<'_>>,
         #[zbus(object_server)] server: &zbus::ObjectServer,
+        #[zbus(connection)] connection: &zbus::Connection,
+        #[zbus(header)] header: zbus::message::Header<'_>,
     ) -> zbus::fdo::Result<PortalResponse<SessionCreateResult>> {
         tracing::info!(
             "Start remoting: path :{}, appid: {}",
             request_handle.as_str(),
             app_id
         );
-        if SETTING_CONFIG.lock().await.remote_permission_check
-            // If it is failed
-            && !WHITE_LIST_MAINTAINER.check_remote(&app_id).await
+        let (check, trust_synergy) = {
+            let settings = SETTING_CONFIG.lock().await;
+            (
+                settings.remote_permission_check,
+                settings.trust_synergy_service,
+            )
+        };
+        let trusted = check
+            && trust_synergy
+            && app_id.is_empty()
+            && synergy::trusted_request(
+                connection,
+                header.sender(),
+                request_handle.as_str(),
+                session_handle.as_str(),
+            )
+            .await
+            .unwrap_or(false);
+        if trusted {
+            tracing::info!("Verified Synergy service for RemoteDesktop");
+        } else if check && (app_id.is_empty() || !WHITE_LIST_MAINTAINER.check_remote(&app_id).await)
         {
             self.sender
                 .send(Message::PermissionDialog {
