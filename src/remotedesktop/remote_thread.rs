@@ -1,3 +1,4 @@
+use libwayshot::region::LogicalRegion;
 use wayland_client::Connection;
 use wayland_client::globals::registry_queue_init;
 use wayland_client::protocol::wl_keyboard;
@@ -17,6 +18,7 @@ use calloop::{
 };
 use calloop_wayland_source::WaylandSource;
 
+use crate::eis_server::EisRegion;
 use crate::utils::InputRequest;
 
 #[derive(Debug)]
@@ -25,10 +27,10 @@ pub struct RemoteControl {
 }
 
 impl RemoteControl {
-    pub fn init(x: u32, y: u32, space_width: u32, space_height: u32) -> Self {
+    pub fn init(region: EisRegion, outputs: Vec<LogicalRegion>) -> Self {
         let (sender, receiver) = channel::channel();
         std::thread::spawn(move || {
-            let _ = remote_loop(receiver, x, y, space_width, space_height);
+            let _ = remote_loop(receiver, region, outputs);
         });
         Self { sender }
     }
@@ -40,10 +42,8 @@ impl RemoteControl {
 
 pub fn remote_loop(
     receiver: Channel<InputRequest>,
-    x: u32,
-    y: u32,
-    output_width: u32,
-    output_height: u32,
+    region: EisRegion,
+    outputs: Vec<LogicalRegion>,
 ) -> Result<(), KeyPointerError> {
     // Create a Wayland connection by connecting to the server through the
     // environment-provided configuration.
@@ -86,10 +86,10 @@ pub fn remote_loop(
         xkb_context,
         xkb_keymap,
         xkb_state,
-        x,
-        y,
-        output_width,
-        output_height,
+        region.x,
+        region.y,
+        region.width,
+        region.height,
     );
     let _ = event_queue.roundtrip(&mut data);
     keyboard.release();
@@ -114,6 +114,7 @@ pub fn remote_loop(
             match message {
                 InputRequest::PointerMotion { dx, dy } => app_state.notify_pointer_motion(dx, dy),
                 InputRequest::PointerMotionAbsolute { x, y } => {
+                    let (x, y) = visible_position(&outputs, x, y);
                     app_state.notify_pointer_motion_absolute(x, y)
                 }
                 InputRequest::PointerButton { button, state } => {
@@ -153,4 +154,63 @@ pub fn remote_loop(
         .expect("Error during event loop");
 
     Ok(())
+}
+
+fn visible_position(outputs: &[LogicalRegion], x: f64, y: f64) -> (f64, f64) {
+    // Keep the requested column when possible so moving above a shorter
+    // output stops at its top edge instead of jumping to a taller neighbor.
+    let (px, py) = (x.round() as i64, y.round() as i64);
+    outputs
+        .iter()
+        .filter_map(|output| {
+            let bounds = output.inner;
+            if bounds.size.width == 0 || bounds.size.height == 0 {
+                return None;
+            }
+            let left = i64::from(bounds.position.x);
+            let top = i64::from(bounds.position.y);
+            Some((
+                px.clamp(left, left + i64::from(bounds.size.width) - 1),
+                py.clamp(top, top + i64::from(bounds.size.height) - 1),
+            ))
+        })
+        .min_by_key(|&(cx, cy)| (px.abs_diff(cx), py.abs_diff(cy)))
+        .map_or((x, y), |(cx, cy)| (cx as f64, cy as f64))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use libwayshot::region::{Position, Region, Size};
+
+    fn output(x: i32, y: i32, width: u32, height: u32) -> LogicalRegion {
+        LogicalRegion {
+            inner: Region {
+                position: Position { x, y },
+                size: Size { width, height },
+            },
+        }
+    }
+
+    #[test]
+    fn staggered_outputs_keep_the_pointer_on_the_requested_side() {
+        let outputs = [output(0, 416, 1536, 864), output(1536, 0, 2048, 1280)];
+        for (x, y, expected_y) in [
+            (451., 229., 416.),
+            (1535., 0., 416.),
+            (1536., 0., 0.),
+            (451., 417., 417.),
+            (451., 1280., 1279.),
+        ] {
+            assert_eq!(visible_position(&outputs, x, y), (x, expected_y));
+        }
+    }
+
+    #[test]
+    fn stacked_outputs_use_the_closest_visible_row() {
+        let outputs = [output(0, 0, 100, 100), output(0, 120, 100, 100)];
+        assert_eq!(visible_position(&outputs, 50., 101.), (50., 99.));
+        assert_eq!(visible_position(&outputs, 50., 117.), (50., 120.));
+        assert_eq!(visible_position(&[], 23.5, 18.), (23.5, 18.));
+    }
 }

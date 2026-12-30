@@ -458,6 +458,15 @@ impl RemoteDesktopBackend {
         } else {
             get_monitor_info_from_socket(&connection)?
         };
+        let outputs = if screen_share_enabled {
+            Vec::new()
+        } else {
+            connection
+                .get_all_outputs()
+                .iter()
+                .map(|output| output.logical_region)
+                .collect()
+        };
         if screen_share_enabled {
             let show_cursor = current_session.cursor_mode.show_cursor();
 
@@ -483,12 +492,7 @@ impl RemoteDesktopBackend {
         }
         self.region = pointer_region(screen_share_enabled, x, y, space_width, space_height);
         tracing::debug!(?self.region, screen_share_enabled, "Remote desktop pointer region");
-        let remote_control = RemoteControl::init(
-            self.region.x,
-            self.region.y,
-            self.region.width,
-            self.region.height,
-        );
+        let remote_control = RemoteControl::init(self.region, outputs);
         let restore_data = current_session.persist_mode.is_persist().then(|| {
             RestoreData::new(LuminousData {
                 display: output_name,
